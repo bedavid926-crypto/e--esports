@@ -6,6 +6,9 @@ from discord import app_commands
 
 TOKEN = os.getenv("DISCORD_TOKEN")
 
+if not TOKEN:
+    raise RuntimeError("A variável DISCORD_TOKEN não foi configurada.")
+
 intents = discord.Intents.default()
 bot = commands.Bot(command_prefix="!", intents=intents)
 
@@ -20,9 +23,10 @@ class FecharTicket(discord.ui.View):
         style=discord.ButtonStyle.danger,
         custom_id="loja_fechar"
     )
-    async def fechar(self, interaction, button):
+    async def fechar(self, interaction: discord.Interaction, button):
         await interaction.response.send_message(
-            "Atendimento encerrado.", ephemeral=True
+            "🔒 Atendimento encerrado.",
+            ephemeral=True
         )
         await interaction.channel.delete()
 
@@ -32,49 +36,86 @@ class Produtos(discord.ui.View):
         super().__init__(timeout=None)
 
     async def criar_ticket(self, interaction, produto):
+        await interaction.response.defer(ephemeral=True)
+
         guild = interaction.guild
-        nome = f"{produto}-{interaction.user.name}".lower().replace(" ", "-")[:90]
 
-        permissoes = {
-            guild.default_role: discord.PermissionOverwrite(
-                view_channel=False
-            ),
-            interaction.user: discord.PermissionOverwrite(
-                view_channel=True,
-                send_messages=True,
-                read_message_history=True
-            ),
-            guild.me: discord.PermissionOverwrite(
-                view_channel=True,
-                send_messages=True,
-                manage_channels=True
-            ),
-            guild.owner: discord.PermissionOverwrite(
-                view_channel=True,
-                send_messages=True,
-                read_message_history=True
+        try:
+            # Buscar o membro do próprio bot
+            bot_member = guild.me
+            if bot_member is None:
+                bot_member = await guild.fetch_member(bot.user.id)
+
+            # Buscar o dono do servidor
+            dono = guild.get_member(guild.owner_id)
+            if dono is None:
+                dono = await guild.fetch_member(guild.owner_id)
+
+            nome = (
+                f"{produto}-{interaction.user.name}"
+                .lower()
+                .replace(" ", "-")[:90]
             )
-        }
 
-        categoria = interaction.channel.category
+            permissoes = {
+                guild.default_role: discord.PermissionOverwrite(
+                    view_channel=False
+                ),
 
-        canal = await guild.create_text_channel(
-            name=nome,
-            category=categoria,
-            overwrites=permissoes
-        )
+                interaction.user: discord.PermissionOverwrite(
+                    view_channel=True,
+                    send_messages=True,
+                    read_message_history=True
+                ),
 
-        await canal.send(
-            f"Olá {interaction.user.mention}!\n"
-            f"🛒 Produto: **{produto}**\n"
-            "Aguarde o atendimento do DONO.",
-            view=FecharTicket()
-        )
+                bot_member: discord.PermissionOverwrite(
+                    view_channel=True,
+                    send_messages=True,
+                    read_message_history=True,
+                    manage_channels=True
+                ),
 
-        await interaction.response.send_message(
-            f"Atendimento criado: {canal.mention}",
-            ephemeral=True
-        )
+                dono: discord.PermissionOverwrite(
+                    view_channel=True,
+                    send_messages=True,
+                    read_message_history=True
+                )
+            }
+
+            categoria = interaction.channel.category
+
+            canal = await guild.create_text_channel(
+                name=nome,
+                category=categoria,
+                overwrites=permissoes
+            )
+
+            await canal.send(
+                f"👋 Olá, {interaction.user.mention}!\n\n"
+                f"🛒 Produto solicitado: **{produto}**\n\n"
+                "Aguarde o atendimento do DONO da loja.",
+                view=FecharTicket()
+            )
+
+            await interaction.followup.send(
+                f"✅ Atendimento criado: {canal.mention}",
+                ephemeral=True
+            )
+
+        except discord.Forbidden:
+            await interaction.followup.send(
+                "❌ Não tenho permissão para criar o canal. "
+                "Verifique minha permissão de Gerenciar canais.",
+                ephemeral=True
+            )
+
+        except Exception as erro:
+            print(f"Erro ao criar atendimento: {erro}")
+            await interaction.followup.send(
+                "❌ Não consegui criar o atendimento. "
+                "Avise o administrador.",
+                ephemeral=True
+            )
 
     @discord.ui.button(
         label="Solicitar produto",
@@ -115,10 +156,13 @@ class Produtos(discord.ui.View):
 
 @bot.event
 async def on_ready():
-    bot.add_view(Produtos())
-    bot.add_view(FecharTicket())
+    if not getattr(bot, "views_registradas", False):
+        bot.add_view(Produtos())
+        bot.add_view(FecharTicket())
+        bot.views_registradas = True
+
     await bot.tree.sync()
-    print(f"Bot conectado: {bot.user}")
+    print(f"✅ Bot conectado: {bot.user}")
 
 
 @bot.tree.command(
@@ -135,4 +179,3 @@ async def painel(interaction: discord.Interaction):
 
 
 bot.run(TOKEN)
-
